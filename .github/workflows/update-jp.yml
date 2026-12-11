@@ -20,46 +20,21 @@ jobs:
           python-version: '3.11'
       - name: Install PyYAML
         run: pip install pyyaml
-      - name: Build Clean JP Pool
+      - name: Build JP Pool & Inject Dialer Proxy
         run: |
-          python3 scripts/build_clash.py --country JP --top-n 25 --min-main 0 --out vpngate-jp.yaml
+          python3 scripts/build_clash.py --country JP --out vpngate-jp.yaml
           python3 - <<'EOF'
-          import json, urllib.request, yaml
+          import yaml
           from pathlib import Path
           p = Path("vpngate-jp.yaml")
           data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-          proxies = [n for n in (data.get("proxies") or []) if "public-vpn" not in str(n.get("name","")).lower()]
+          proxies = data.get("proxies") or []
           if not proxies:
-              raise SystemExit("no non-public nodes")
-          ips = [n["server"] for n in proxies]
-          info = {}
-          try:
-              req = urllib.request.Request("http://ip-api.com/batch?fields=status,query,proxy,hosting,isp,org,as",
-                  data=json.dumps(ips).encode(), headers={"Content-Type": "application/json"})
-              for r in json.loads(urllib.request.urlopen(req, timeout=20).read()):
-                  if r.get("status") == "success":
-                      info[r["query"]] = r
-          except Exception as e:
-              print("ip check failed", e)
-          clean, fallback = [], []
-          for n in proxies:
-              r = info.get(n["server"], {})
-              if r.get("hosting"):
-                  continue
-              isp = (r.get("isp") or r.get("org") or "JP").split()[0][:20]
-              if info and not r.get("proxy"):
-                  n["name"] = f"✨纯净-{isp}-{n['name']}"
-                  clean.append(n)
-              else:
-                  n["name"] = f"⚠️微脏-{isp}-{n['name']}"
-                  fallback.append(n)
-          final = clean if clean else fallback
-          if not final:
-              raise SystemExit("no clean nodes")
-          for n in final:
-              n["dialer-proxy"] = "✈️ 前置机场"
-          p.write_text(yaml.safe_dump({"proxies": final}, allow_unicode=True, sort_keys=False), encoding="utf-8")
-          print(f"nodes: {len(final)} clean: {len(clean)}")
+              raise SystemExit("no nodes")
+          for node in proxies:
+              node["dialer-proxy"] = "✈️ 前置机场"
+          p.write_text(yaml.safe_dump({"proxies": proxies}, allow_unicode=True, sort_keys=False), encoding="utf-8")
+          print(len(proxies))
           EOF
       - name: Commit & Push
         run: |
