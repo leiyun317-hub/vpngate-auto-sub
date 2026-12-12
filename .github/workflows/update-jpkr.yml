@@ -1,0 +1,53 @@
+# 修复版：JP+KR 双池 + --tcp-only（前置是 WS 类节点，不转发 UDP，UDP 家宽节点握手必挂）
+# 替代旧 update-jp.yml：旧版只有 JP 单池且没加 --tcp-only，池里混入 UDP 节点和大量公共中继
+name: Auto Update VPN Gate JP+KR
+
+on:
+  schedule:
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Build JP+KR Pool & Inject Dialer Proxy
+        run: |
+          python3 scripts/build_clash.py --country JP,KR --tcp-only --out vpngate-jpkr.yaml
+          python3 - <<'EOF'
+          import yaml
+          from pathlib import Path
+
+          p = Path("vpngate-jpkr.yaml")
+          data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+          proxies = data.get("proxies") or []
+          if not proxies:
+              raise SystemExit("no nodes")
+          for node in proxies:
+              node["dialer-proxy"] = "✈️ 前置机场"
+          p.write_text(yaml.safe_dump({"proxies": proxies}, allow_unicode=True, sort_keys=False), encoding="utf-8")
+          jp = sum(1 for n in proxies if n["name"].startswith("JP-"))
+          kr = sum(1 for n in proxies if n["name"].startswith("KR-"))
+          print(f"JP={jp} KR={kr} total={len(proxies)}")
+          EOF
+
+      - name: Commit & Push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add vpngate-jpkr.yaml
+          git diff --staged --quiet || (git commit -m "chore: update vpngate-jpkr" && git push)
