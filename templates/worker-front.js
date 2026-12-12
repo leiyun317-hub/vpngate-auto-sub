@@ -22,9 +22,19 @@ export default {
     let remote = null;
     let chain = Promise.resolve();
     const cleanup = () => {
+      const w = writer;
       writer = null;
+      // Close the writer too: dropping the reference alone leaves the
+      // socket's writable side locked/open until GC, leaking sockets.
+      if (w) { try { w.close().catch(() => {}); } catch (e) {} }
       try { if (remote) remote.close(); } catch (e) {}
       try { server.close(); } catch (e) {}
+    };
+    // Backpressure: if the socket's write queue is full (desiredSize<=0),
+    // wait for drain instead of queueing unboundedly in memory.
+    const writeAll = async (w, buf) => {
+      if (w.desiredSize !== null && w.desiredSize <= 0) await w.ready;
+      await w.write(buf);
     };
     server.addEventListener('message', (event) => {
       // 注意：这里不要加 await。消息处理里一 await，长连接的流转发会被运行时掐掉，
@@ -32,7 +42,7 @@ export default {
       const buf = new Uint8Array(event.data);
       if (writer) {
         const w = writer;
-        chain = chain.then(() => w.write(buf)).catch(() => cleanup());
+        chain = chain.then(() => writeAll(w, buf)).catch(() => cleanup());
         ctx.waitUntil(chain);
         return;
       }
@@ -59,10 +69,17 @@ export default {
         const payload = buf.slice(idx);
         server.send(new Uint8Array([buf[0], 0]));
         if (payload.length > 0) {
-          chain = chain.then(() => w.write(payload)).catch(() => cleanup());
+          chain = chain.then(() => writeAll(w, payload)).catch(() => cleanup());
         }
         const pump = socket.readable.pipeTo(new WritableStream({
-          write(chunk) { server.send(chunk); },
+          async write(chunk) {
+            // Downstream backpressure: don't outrun the WebSocket send
+            // buffer; pipeTo awaits this, which pauses the socket read.
+            while (server.bufferedAmount > 1048576) {
+              await new Promise(r => setTimeout(r, 10));
+            }
+            server.send(chunk);
+          },
           close() { cleanup(); },
           abort() { cleanup(); }
         })).catch(() => cleanup());

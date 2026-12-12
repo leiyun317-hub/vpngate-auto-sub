@@ -150,8 +150,15 @@ def main():
     else:
         sub = call(token, "GET", f"/accounts/{account}/workers/subdomain")
         acct_sub = (sub.get("result") or {}).get("subdomain", "<你的子域>")
-        call(token, "POST", f"/accounts/{account}/workers/scripts/{args.name}/subdomain",
-             {"enabled": True})
+        en = call(token, "POST",
+                  f"/accounts/{account}/workers/scripts/{args.name}/subdomain",
+                  {"enabled": True})
+        if not en.get("success"):
+            print("Worker 已部署，但 workers.dev 子域名启用失败：",
+                  en.get("errors"), file=sys.stderr)
+            print("多半是 token 缺 Workers Scripts 编辑权限；"
+                  "补好权限或改绑自有域名后重跑本脚本即可", file=sys.stderr)
+            return 1
         host = f"{args.name}.{acct_sub}.workers.dev"
         print("警告：未绑自有域名，暂用 workers.dev 地址。"
               "workers.dev 在中国大陆被 DNS 污染、基本连不上，正式用务必绑域名后重跑本脚本")

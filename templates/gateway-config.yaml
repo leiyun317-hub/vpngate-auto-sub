@@ -18,7 +18,7 @@ mode: rule
 log-level: info
 ipv6: false
 # DNS 必须跟流量一起从家宽出口走（nameserver 后面的 #自动切换 就是这个意思）：
-# 不写这段，域名会在网关机房本地解析，网站看到「日本 IP + 机房 DNS」一眼假。
+# 不写这段，域名会在网关机房本地解析，网站看到「日韩 IP + 机房 DNS」一眼假。
 dns:
   enable: true
   listen: 127.0.0.1:1053
@@ -44,7 +44,7 @@ proxies:
     username: "vpn"
     password: "vpn"
     cipher: AES-128-CBC
-    data-ciphers: [AES-128-GCM, AES-256-GCM, AES-128-CBC]
+    data-ciphers: [AES-128-CBC]
     data-ciphers-fallback: AES-128-CBC
     auth: SHA1
     comp-lzo: "no"
@@ -71,7 +71,7 @@ proxies:
     username: "vpn"
     password: "vpn"
     cipher: AES-128-CBC
-    data-ciphers: [AES-128-GCM, AES-256-GCM, AES-128-CBC]
+    data-ciphers: [AES-128-CBC]
     data-ciphers-fallback: AES-128-CBC
     auth: SHA1
     comp-lzo: "no"
@@ -84,30 +84,45 @@ proxy-groups:
   # 优选：收割入池节点，自动测速选最快活节点
   - name: "优选"
     type: url-test
-    url: "http://www.gstatic.com/generate_204"
-    interval: 300
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 180
     tolerance: 80
-    lazy: true
+    lazy: false
     proxies:
       - "JP-vpn000000000"
   # 备胎：public-vpn 段，只在优选全灭时才轮到
   - name: "备胎组"
     type: url-test
-    url: "http://www.gstatic.com/generate_204"
-    interval: 300
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 180
     tolerance: 80
-    lazy: true
+    lazy: false
     proxies:
       - "JP-02-public-vpn-000"
   # 自动切换：优选优先，优选全灭才落备胎
   - name: "自动切换"
     type: fallback
-    url: "http://www.gstatic.com/generate_204"
-    interval: 300
-    lazy: true
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 180
+    lazy: false
     proxies:
       - "优选"
       - "备胎组"
+      - REJECT
+  # 钉死：单节点 fallback + REJECT 尾，真 fail-closed 不跳 IP 不硬连；180 秒 IP 字面量健康检查
+  # 逼 Mihomo 在 OpenVPN 出站被对端 EOF 断开后重拨（Issue #1）
+  - name: "钉死"
+    type: fallback
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 180
+    lazy: false
+    proxies:
+      - "<PINNED_NODE_NAME>"
+      - REJECT
   # 节点选择：手动钉节点也在这里
   - name: "节点选择"
     type: select
@@ -128,7 +143,7 @@ listeners:
     password: "<SS_PASSWORD>"
     udp: false
     proxy: "自动切换"
-  # 钉死入口：proxy 直指单个节点、不经任何分组。
+  # 钉死入口：proxy 指单节点「钉死」组（组里只有它一个）。
   # 目标节点死了，这个入口直接断网，绝不自动跳到别的 IP（fail-closed）。
   - name: pinned-ss
     type: shadowsocks
@@ -136,4 +151,4 @@ listeners:
     cipher: chacha20-ietf-poly1305
     password: "<PIN_PASSWORD>"
     udp: false
-    proxy: "<PINNED_NODE_NAME>"
+    proxy: "钉死"

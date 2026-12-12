@@ -4,7 +4,7 @@
 # 1. 先部署 Worker（scripts/deploy_worker.py），拿到 FRONT 节点片段，
 #    把下面 FRONT 的 <FRONT_HOST> 和 <UUID> 换成脚本打印的值
 # 2. 生成家宽池（只要 TCP 节点，Worker 带不了 UDP）：
-#      python3 scripts/build_clash.py --country JP --tcp-only --out vpngate-jp.yaml
+#      python3 scripts/build_clash.py --country JP,KR --tcp-only --out vpngate-jp-kr.yaml
 # 3. 把 vpngate-jp.yaml 里 proxies: 段的节点整块粘到下面「家宽节点粘贴处」，
 #    并给每个节点块末尾补一行：dialer-proxy: "FRONT"
 #    节点名同步补进「家宽出口」组的名单
@@ -60,8 +60,9 @@ proxies:
 proxy-groups:
   - name: "家宽出口"
     type: url-test
-    url: "http://www.gstatic.com/generate_204"
-    interval: 300
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 180
     proxies:
       # 把粘贴进来的家宽节点名逐个列在这里（不要写 FRONT）
       - "JP-01-vpnxxxx"

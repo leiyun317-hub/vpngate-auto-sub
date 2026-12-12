@@ -1,7 +1,7 @@
 # ============================================================
 # 机场合并模板（形态一：已有机场订阅时用）
 # ------------------------------------------------------------
-# 链路：手机 → 你的机场节点（前置）→ 日本家宽节点 → 网站
+# 链路：手机 → 你的机场节点（前置）→ 日韩家宽节点 → 网站
 # OpenVPN 握手从机场的境外落点发起，不受国内直连干扰；
 # 网站看到的出口 IP 是家宽节点的，不是机场的。
 #
@@ -44,8 +44,9 @@ proxy-providers:
     path: ./airport.yaml
     health-check:
       enable: true
-      url: "http://www.gstatic.com/generate_204"
-      interval: 300
+      url: "https://1.1.1.1/cdn-cgi/trace"
+      expected-status: 200
+      interval: 180
 
 proxies:
   # ---- 家宽节点（静态写入，来自 build_clash.py 的产出） ----
@@ -58,7 +59,7 @@ proxies:
     username: "vpn"
     password: "vpn"
     cipher: AES-128-CBC
-    data-ciphers: [AES-128-GCM, AES-256-GCM, AES-128-CBC]
+    data-ciphers: [AES-128-CBC]
     data-ciphers-fallback: AES-128-CBC
     auth: SHA1
     comp-lzo: "no"
@@ -76,7 +77,7 @@ proxies:
     username: "vpn"
     password: "vpn"
     cipher: AES-128-CBC
-    data-ciphers: [AES-128-GCM, AES-256-GCM, AES-128-CBC]
+    data-ciphers: [AES-128-CBC]
     data-ciphers-fallback: AES-128-CBC
     auth: SHA1
     comp-lzo: "no"
@@ -91,31 +92,35 @@ proxy-groups:
   # 前置：机场节点组，订阅由客户端自动定时拉取更新
   - name: "前置"
     type: url-test
-    url: "http://www.gstatic.com/generate_204"
-    interval: 300
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 180
     tolerance: 80
-    lazy: true
+    lazy: false
     use:
       - airport
   # 家宽出口：静态家宽节点，自动测速选活的
   - name: "家宽出口"
     type: url-test
-    url: "http://www.gstatic.com/generate_204"
-    interval: 300
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 180
     tolerance: 80
-    lazy: true
+    lazy: false
     proxies:
       - "JP-vpn000000000"
       - "JP-vpn111111111"
   # 总出口：家宽优先，全灭降级机场直连
   - name: "总出口"
     type: fallback
-    url: "http://www.gstatic.com/generate_204"
-    interval: 300
-    lazy: true
+    url: "https://1.1.1.1/cdn-cgi/trace"
+    expected-status: 200
+    interval: 180
+    lazy: false
     proxies:
       - "家宽出口"
       - "前置"
+      - REJECT
   - name: "节点选择"
     type: select
     proxies:
