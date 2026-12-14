@@ -29,23 +29,23 @@ on their own machine / their own Cloudflare account.
 |---|---|---|
 | Download the Mihomo binary from GitHub releases | Mihomo ≥1.19.34 is the proxy core that speaks OpenVPN outbound; the skill cannot bundle a third-party binary | `github.com/MetaCubeX/mihomo` releases only; verify the SHA-256 digest shown on the release page (`sha256sum` the `.gz` and compare) before unpacking |
 | Create a systemd service / cron job (gateway modes) | The node pool must be re-harvested every ~30 min because volunteer nodes die; the gateway must restart after reboot | Local machine only; service runs the user's own Mihomo with the user's own config |
-| Generate passwords | The gateway's two inbounds (auto pool + pinned) need credentials so strangers cannot use the exit | Generated locally at first run, stored mode `0600`, printed once to the user; never transmitted anywhere by the scripts |
+| Generate passwords | The gateway's inbounds need credentials so strangers cannot use the exit | Generated locally and stored mode `0600`; credential-bearing client configs are also mode `0600`; passwords and links are not written to logs |
 | Deploy a Cloudflare Worker (mode 4) | For users with no server and no airport subscription, a Worker on **the user's own** Cloudflare account acts as the front hop | Deployed to the user's account with the user's API token; the Worker only forwards bytes, it does not log or store traffic (`templates/worker-front.js`, ~100 lines, read it) |
 | Traffic exits via a volunteer node | That is the product: the exit IP is a Japanese household line | User traffic goes device → front hop → volunteer node → internet. The volunteer node operator can see destination IPs like any VPN provider; use TLS everywhere (normal web traffic already does). We do not operate, select-for-you, or monitor these nodes beyond liveness checks |
 | Fetch the VPN Gate node list | The pool source | HTTPS only, no plaintext fallback; the list is a public academic project (University of Tsukuba) |
 | Optional URnetwork fallback proxy (v0.5.0) | Stability tier when all JP/KR pools are down or another country is needed | The user registers **their own** URnetwork account and stores the hosted-proxy URL (a credential) in a local `0600` file; scripts only read it to generate the fallback exit. Nothing is sent to us; no credential is committed to this repo. Exit purity is checked via ip-api through the proxy; `hosting=true` drops/aborts it. Pinned entries never route via UR |
-| Query ip-api.com for node ranking | Screen out datacenter IPs so the exit stays residential | Only candidate node IPs are sent, in batch; no user data. This is the one plaintext-HTTP call (free tier); it carries no credentials and only affects ranking |
+| Query ip-api.com for node ranking | Screen out datacenter IPs so the exit stays residential | Only candidate node IPs are sent, in batch; no user data. This is the one plaintext-HTTP call (free tier; HTTPS needs a paid ip-api key -- set VPNGATE_IP_API_KEY to move it to HTTPS); it carries no credentials, but verdicts affect ranking and pinned-node admission |
 
 | 动作 | 为什么必要 | 数据去向 |
 |---|---|---|
 | 从 GitHub releases 下载 Mihomo 二进制 | Mihomo ≥1.19.34 是支持 OpenVPN 出站的代理内核；技能包不能内嵌第三方二进制 | 只去 `github.com/MetaCubeX/mihomo` releases；解压前用 `sha256sum` 核对 release 页公布的 SHA-256 digest |
 | 建 systemd 服务 / cron（网关形态） | 志愿者节点说死就死，池子要每约 30 分钟重收割；网关重启后要自恢复 | 只在本机；服务跑的是使用者自己的 Mihomo 与配置 |
-| 生成密码 | 网关各入口（自动池 + 每国钉死）需要凭据，防止陌生人白用出口 | 首跑本地随机生成，存 `0600`，只打印一次给使用者；脚本不向任何地方发送 |
+| 生成密码 | 网关各入口（自动池 + 每国钉死）需要凭据，防止陌生人白用出口 | 本地随机生成并存为 `0600`；含凭据的客户端配置也为 `0600`；密码与链接不写入日志，脚本不向任何地方发送 |
 | 部署 Cloudflare Worker（形态四） | 没服务器没机场的使用者，用**自己** Cloudflare 账号上的 Worker 当前置跳板 | 用使用者的 API token 部署到使用者账号；Worker 只转发字节，不记录不存储流量（`templates/worker-front.js` 约百行，可读） |
 | 流量经志愿者节点出口 | 这就是产品本身：出口 IP 是日本/韩国居民宽带 | 设备 → 前置 → 志愿者节点 → 互联网。节点运营者能看到目标 IP，与任何 VPN 服务商相同；正常网页流量已有 TLS。我们不运营、不监控这些节点，只做存活检测 |
 | 拉 VPN Gate 节点清单 | 池子来源 | 只走 HTTPS、无明文兜底；清单是筑波大学公开学术项目 |
 | 可选 URnetwork 兜底代理（v0.5.0） | 日韩池全灭或需其他国家时的稳定层 | 使用者注册**自己的** URnetwork 账号，托管代理 URL（即凭据）存本地 `0600` 文件；脚本只读它生成兜底出口，不向我们发送任何东西，凭据不进仓库。经代理查 ip-api 验出口纯净度，`hosting=true` 丢弃/中止。钉死入口永不走 UR |
-| 查 ip-api.com 给节点排位 | 剔除机房 IP，保证出口是家宽 | 只发送候选节点 IP（批量），无用户数据。这是唯一明文 HTTP 调用（免费档），不带凭据，只影响排位 |
+| 查 ip-api.com 给节点排位 | 剔除机房 IP，保证出口是家宽 | 只发送候选节点 IP（批量），无用户数据。这是唯一明文 HTTP 调用（免费档；HTTPS 需付费 ip-api key，设 VPNGATE_IP_API_KEY 可切 HTTPS），不带凭据，但判定影响排位与钉死准入 |
 
 ## Hardening already in the code / 代码里已有的防护
 

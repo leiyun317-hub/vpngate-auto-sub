@@ -54,20 +54,69 @@ CHECK_BUDGET = float(os.environ.get("VPNGATE_IP_CHECK_BUDGET")
                      or os.environ.get("VPNGATE_CHECK_BUDGET", "25"))  # seconds, whole check stage
 
 
+REQUIRED_CSV_FIELDS = ("HostName", "IP", "CountryShort", "Score", "Speed",
+                       "NumVpnSessions", "OpenVPN_ConfigData_Base64")
+
+
+def validate_csv_text(raw):
+    """Reject a truncated / malformed node list instead of treating the
+    surviving rows as the whole pool (a partial list would delist live
+    pins and activate a shrunken pool). The live API wraps the CSV in
+    '*vpn_servers' ... '*' markers; when the opening marker is present
+    the closing one is required. Every data row must carry every header
+    field (a cut-off last line shows up as missing fields / extra
+    columns). Raises ValueError with a short reason."""
+    lines = [l for l in str(raw).splitlines() if l.strip()]
+    if not lines:
+        raise ValueError("empty node list")
+    if lines[0].strip() == "*vpn_servers" and lines[-1].strip() != "*":
+        raise ValueError("node list truncated (no closing '*' marker)")
+    body = [l for l in lines if not l.startswith("*")]
+    body = [l[1:] if l.startswith("#") else l for l in body]
+    if not body:
+        raise ValueError("node list has no header row")
+    reader = csv.DictReader(io.StringIO("\n".join(body)))
+    fields = reader.fieldnames or []
+    missing = [f for f in REQUIRED_CSV_FIELDS if f not in fields]
+    if missing:
+        raise ValueError("node list header missing fields: %s"
+                         % ",".join(missing))
+    rows = 0
+    for r in reader:
+        rows += 1
+        if None in r or any(r.get(f) is None for f in fields):
+            raise ValueError("node list row %d is truncated/malformed" % rows)
+    if not rows:
+        raise ValueError("node list has no data rows")
+    return raw
+
+
 def fetch_csv_text(csv_path):
     """Return the raw VPN Gate CSV text, from a local snapshot or online.
     Online fetch failure is fatal: exit non-zero instead of silently reusing
     stale data (stale nodes are worse than a loud failure -- cron keeps the
-    last good subscription because we never overwrite on failure)."""
+    last good subscription because we never overwrite on failure). The
+    body is integrity-checked (Content-Length + validate_csv_text) so a
+    truncated-but-200 response is a loud failure, not a shrunken pool."""
     if csv_path:
         with open(csv_path, "rb") as f:
-            return f.read().decode("utf-8", errors="replace")
+            raw = f.read().decode("utf-8", errors="replace")
+        try:
+            return validate_csv_text(raw)
+        except ValueError as e:
+            print("ERROR: local CSV snapshot invalid: %s" % e, file=sys.stderr)
+            sys.exit(1)
     last_err = None
     for url in API_URLS:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         try:
             with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as resp:
-                return resp.read().decode("utf-8", errors="replace")
+                body = resp.read()
+                declared = resp.headers.get("Content-Length")
+                if declared is not None and int(declared) != len(body):
+                    raise ValueError("truncated response: Content-Length "
+                                     "%s, got %d bytes" % (declared, len(body)))
+            return validate_csv_text(body.decode("utf-8", errors="replace"))
         except Exception as e:
             last_err = e
             print("WARN: fetch from %s failed (%s)" % (url, e), file=sys.stderr)
@@ -77,6 +126,7 @@ def fetch_csv_text(csv_path):
 
 
 def parse_rows(raw, country):
+    validate_csv_text(raw)
     lines = [l for l in raw.splitlines() if l and not l.startswith("*")]
     lines = [l[1:] if l.startswith("#") else l for l in lines]
     reader = csv.DictReader(io.StringIO("\n".join(lines)))
@@ -109,7 +159,11 @@ def parse_rows(raw, country):
 def _load_cache():
     try:
         with open(CACHE_PATH) as f:
-            return json.load(f)
+            cache = json.load(f)
+            return {ip: entry for ip, entry in cache.items()
+                    if isinstance(entry, dict) and isinstance(entry.get("ts"), (int, float))
+                    and isinstance(entry.get("v"), dict)
+                    and all(isinstance(entry["v"].get(key), bool) for key in ("hosting", "proxy"))}
     except Exception:
         return {}
 
@@ -131,6 +185,29 @@ def _save_cache(cache):
             os.unlink(tmp)
         except OSError:
             pass
+
+def ip_api_url(path):
+    """ip-api endpoint URL. The free tier is plain HTTP only (HTTPS is a
+    paid feature), so the default stays HTTP -- but verdicts now also
+    gate pin admission, not just ranking, so a paid key can move the
+    whole reputation channel to HTTPS: set VPNGATE_IP_API_KEY (uses
+    pro.ip-api.com) or VPNGATE_IP_API_BASE=https://<host> (must be
+    HTTPS; an http:// override is refused so the knob cannot quietly
+    downgrade an already-HTTPS setup)."""
+    base = os.environ.get("VPNGATE_IP_API_BASE", "").strip().rstrip("/")
+    key = os.environ.get("VPNGATE_IP_API_KEY", "").strip()
+    if base:
+        if not base.startswith("https://"):
+            raise ValueError("VPNGATE_IP_API_BASE must be https://")
+    elif key:
+        base = "https://pro.ip-api.com"
+    else:
+        base = "http://ip-api.com"
+    url = base + path
+    if key:
+        url += ("&" if "?" in url else "?") + "key=" + urllib.parse.quote(key)
+    return url
+
 
 def ip_check(ips):
     """Return (verdicts, degraded, elapsed).
@@ -157,37 +234,45 @@ def ip_check(ips):
         else:
             todo.append(ip)
     if todo:
-        try:
-            for i in range(0, len(todo), BATCH_MAX):
-                chunk = todo[i:i + BATCH_MAX]
-                body = json.dumps([{"query": ip} for ip in chunk]).encode()
-                # ip-api's free tier is plain HTTP only (HTTPS is a paid
-                # feature). Accepted: verdicts only affect ranking, never
-                # admission to execute anything; a spoofed answer can at
-                # worst mis-rank nodes for one cycle.
+        # Per-chunk failure isolation: one failed batch must not wipe
+        # verdicts already obtained (cache or earlier chunks) -- those
+        # IPs stay known, only the failed chunk degrades to unknown.
+        for i in range(0, len(todo), BATCH_MAX):
+            chunk = todo[i:i + BATCH_MAX]
+            body = json.dumps([{"query": ip} for ip in chunk]).encode()
+            remaining = CHECK_BUDGET - (time.monotonic() - t0)
+            if remaining <= 0:
+                print("WARN: IP check budget exhausted; %d IPs unknown"
+                      % sum(1 for v in verdicts.values() if v is None),
+                      file=sys.stderr)
+                break
+            try:
                 req = urllib.request.Request(
-                    "http://ip-api.com/batch?fields=query,status,proxy,hosting",
+                    ip_api_url("/batch?fields=query,status,proxy,hosting"),
                     data=body, headers={"Content-Type": "application/json"})
-                timeout = max(1.0, min(15.0, CHECK_BUDGET - (time.monotonic() - t0)))
+                timeout = min(15.0, remaining)
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     data = json.loads(resp.read().decode("utf-8", errors="replace"))
                 if not isinstance(data, list):
                     raise ValueError("ip-api batch returned non-list: %s"
                                      % type(data).__name__)
-                for item in data:
-                    if not isinstance(item, dict):
-                        continue
-                    ip = item.get("query")
-                    if ip in verdicts and item.get("status") == "success":
-                        v = {"flagged": bool(item.get("hosting")),
-                             "proxy": bool(item.get("proxy")),
-                             "hosting": bool(item.get("hosting"))}
-                        verdicts[ip] = v
-                        cache[ip] = {"ts": now, "v": v}
-            _save_cache(cache)
-        except Exception as e:
-            print("WARN: IP check failed (%s); ranking by Score only" % e, file=sys.stderr)
-            return {ip: None for ip in ips}, True, time.monotonic() - t0
+            except Exception as e:
+                print("WARN: IP check batch failed (%s); %d IPs unknown, "
+                      "keeping verdicts already obtained"
+                      % (e, len(chunk)), file=sys.stderr)
+                continue
+            for item in data:
+                if not isinstance(item, dict):
+                    continue
+                ip = item.get("query")
+                if (ip in chunk and item.get("status") == "success"
+                        and all(isinstance(item.get(key), bool) for key in ("hosting", "proxy"))):
+                    v = {"flagged": bool(item.get("hosting")),
+                         "proxy": bool(item.get("proxy")),
+                         "hosting": bool(item.get("hosting"))}
+                    verdicts[ip] = v
+                    cache[ip] = {"ts": now, "v": v}
+        _save_cache(cache)
     elapsed = time.monotonic() - t0
     degraded = any(v is None for v in verdicts.values())
     if degraded:
@@ -229,13 +314,13 @@ def parse_ur_proxy(url):
 def ur_proxy_block(url):
     """Mihomo proxy block for the UR fallback exit."""
     f = parse_ur_proxy(url)
-    lines = ['  - name: "%s"' % UR_PROXY_NAME,
+    lines = ['  - name: %s' % json.dumps(UR_PROXY_NAME),
              "    type: %s" % f["type"],
-             "    server: %s" % f["server"],
+             "    server: %s" % json.dumps(f["server"]),
              "    port: %d" % f["port"]]
     if f["username"]:
-        lines.append('    username: "%s"' % f["username"])
-        lines.append('    password: "%s"' % f["password"])
+        lines.append("    username: %s" % json.dumps(f["username"]))
+        lines.append("    password: %s" % json.dumps(f["password"]))
     if f["tls"]:
         lines.append("    tls: true")
         lines.append("    sni: %s" % f["server"])
@@ -284,7 +369,7 @@ def check_ur_exit(url, timeout=20):
         opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({"http": url, "https": url}))
         req = urllib.request.Request(
-            "http://ip-api.com/json/?fields=status,query,countryCode,proxy,hosting",
+            ip_api_url("/json/?fields=status,query,countryCode,proxy,hosting"),
             headers={"User-Agent": "Mozilla/5.0"})
         with opener.open(req, timeout=timeout) as resp:
             d = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -301,18 +386,21 @@ def check_ur_exit(url, timeout=20):
 
 
 def parse_ovpn(b64):
-    cfg = base64.b64decode(b64).decode("utf-8", errors="replace")
+    cfg = base64.b64decode("".join(str(b64).split()), validate=True).decode(
+        "utf-8", errors="replace")
     def block(tag):
         m = re.search(r"<%s>\s*(.*?)\s*</%s>" % (tag, tag), cfg, re.S)
         return m.group(1).strip() if m else None
     remote = re.search(r"^remote\s+(\S+)\s+(\d+)", cfg, re.M)
-    proto = re.search(r"^proto\s+(\w+)", cfg, re.M)
+    proto = re.search(r"^proto\s+([A-Za-z0-9-]+)", cfg, re.M)
     cipher = re.search(r"^cipher\s+(\S+)", cfg, re.M)
     auth = re.search(r"^auth\s+(\S+)", cfg, re.M)
     return {
         "server": remote.group(1) if remote else None,
-        "port": int(remote.group(2)) if remote else 1194,
-        "proto": (proto.group(1).lower() if proto else "tcp"),
+        "port": int(remote.group(2)) if remote else None,
+        # No proto line = unknown protocol, NOT tcp: --tcp-only must
+        # not admit a node whose protocol could not be parsed.
+        "proto": (proto.group(1).lower() if proto else None),
         "cipher": cipher.group(1) if cipher else "AES-128-CBC",
         "auth": auth.group(1).upper() if auth else "SHA1",
         "ca": block("ca"), "cert": block("cert"), "key": block("key"),
@@ -356,6 +444,25 @@ def safe_token(s):
 def build_country_pool(raw, country, top_n, min_main, tcp_only):
     """One country's pool: (proxy_blocks, names, report, verdicts, degraded, elapsed)."""
     rows = parse_rows(raw, country)
+    eligible = []
+    for item in rows:
+        row = item[3]
+        if not row.get("HostName") or not row.get("IP"):
+            continue
+        try:
+            parsed = parse_ovpn(row["OpenVPN_ConfigData_Base64"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        proto = parsed["proto"] or ""
+        if not (proto.startswith("tcp") or proto.startswith("udp")):
+            continue
+        if tcp_only and not proto.startswith("tcp"):
+            continue
+        if not (parsed["port"] and 1 <= parsed["port"] <= 65535):
+            continue
+        if parsed["ca"] and all(safe_token(parsed[key]) for key in ("server", "cipher", "auth")):
+            eligible.append(item)
+    rows = eligible
     pub = [x for x in rows if x[3]["HostName"].startswith("public-vpn")]
     oth = [x for x in rows if not x[3]["HostName"].startswith("public-vpn")]
     # Wider candidate net than the final pool, keeping the public-vpn preference:
@@ -366,17 +473,6 @@ def build_country_pool(raw, country, top_n, min_main, tcp_only):
     picked_pub = pub[:min(6, cand_n)]
     rows = picked_pub + oth[:cand_n - len(picked_pub)]
     rows.sort(key=lambda x: -x[0])
-
-    if tcp_only:
-        kept = []
-        for item in rows:
-            try:
-                if parse_ovpn(item[3]["OpenVPN_ConfigData_Base64"])["proto"] == "udp":
-                    continue
-            except Exception:
-                pass
-            kept.append(item)
-        rows = kept
 
     verdicts, check_degraded, check_elapsed = ip_check([r["IP"] for (_, _, _, r) in rows])
 
@@ -606,6 +702,7 @@ def main():
 %s
 %s""" % (group_list(sel_members), group_list(all_names)))
 
+    dns_group = sel_members[0]
     yaml = """mixed-port: 7890
 allow-lan: false
 mode: rule
@@ -617,8 +714,8 @@ dns:
   ipv6: false
   enhanced-mode: redir-host
   nameserver:
-    - https://8.8.8.8/dns-query#自动切换
-    - https://1.1.1.1/dns-query#自动切换
+    - https://8.8.8.8/dns-query#%s
+    - https://1.1.1.1/dns-query#%s
   proxy-server-nameserver:
     - 223.5.5.5
     - 8.8.8.8
@@ -633,12 +730,16 @@ proxy-groups:
 
 rules:
   - MATCH,节点选择
-""" % ("\n".join(all_proxies + ([ur_proxy_block(ur_url)] if ur_url else [])),
+""" % (dns_group, dns_group,
+       "\n".join(all_proxies + ([ur_proxy_block(ur_url)] if ur_url else [])),
        "\n".join(groups))
 
     tmp_out = "%s.tmp.%d" % (out_path, os.getpid())
     try:
-        with open(tmp_out, "w") as f:
+        # 0600: the YAML can carry the UR credential and node keys.
+        fd = os.open(tmp_out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as f:
             f.write(yaml)
         os.replace(tmp_out, out_path)
     except Exception:
@@ -658,6 +759,8 @@ rules:
         "country": countries[0] if single else ",".join(countries),
         "out": out_path,
         "ur_fallback": bool(ur_url),
+        "backup_names": [entry["name"] for entry in all_report
+                         if entry["host"].startswith("public-vpn") or entry["tier"] == "spare"],
         "ip_check": {
             "sources": ["ip-api.com/batch (proxy/hosting)"],
             "degraded": degraded_any,
