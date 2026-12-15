@@ -43,7 +43,9 @@ import urllib.request, urllib.error, urllib.parse
 # stays in place.
 API_URLS = ("https://www.vpngate.net/api/iphone/",)
 FETCH_TIMEOUT = 30          # seconds per attempt, for the online CSV fetch
-CAND_EXTRA = 6              # candidate net = TOP_N + CAND_EXTRA, so demotion has material to work with
+CAND_EXTRA = 16             # candidate net = TOP_N + CAND_EXTRA, so demotion has material to work with
+                            # (widened 2026-12-15: JP volunteer supply sits below the
+                            # relay-dominated top scores, 6 extra slots starved the pool)
 BATCH_MAX = 100             # ip-api /batch hard limit per request
 CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ip_check_cache.json")
 CACHE_TTL = 6 * 3600
@@ -465,13 +467,15 @@ def build_country_pool(raw, country, top_n, min_main, tcp_only):
     rows = eligible
     pub = [x for x in rows if x[3]["HostName"].startswith("public-vpn")]
     oth = [x for x in rows if not x[3]["HostName"].startswith("public-vpn")]
-    # Wider candidate net than the final pool, keeping the public-vpn preference:
-    # up to 6 public, and whatever public is short of that quota is backfilled
-    # from the others, up to TOP_N+CAND_EXTRA total. (Countries with few or no
-    # public-vpn nodes used to silently lose up to 6 candidate slots here.)
+    # Local change (2026-12-15): public-vpn nodes are Tsukuba University
+    # relays, not volunteer home broadband. Upstream gave them a 6-slot
+    # candidate preference for stability; for clean-residential exits that
+    # fills the JP pool with university relays (ip-api does not flag the
+    # university range as hosting, so reputation tiers never demote them).
+    # Candidates now come from volunteers only; relays are kept aside and
+    # used solely as marked spares when the main pool falls below MIN_MAIN.
     cand_n = top_n + CAND_EXTRA
-    picked_pub = pub[:min(6, cand_n)]
-    rows = picked_pub + oth[:cand_n - len(picked_pub)]
+    rows = oth[:cand_n]
     rows.sort(key=lambda x: -x[0])
 
     verdicts, check_degraded, check_elapsed = ip_check([r["IP"] for (_, _, _, r) in rows])
@@ -494,6 +498,10 @@ def build_country_pool(raw, country, top_n, min_main, tcp_only):
     if len(main_pool) < min_main:
         flagged_sorted = sorted((x for x in rows if _tier(x) == 3), key=lambda x: -x[0])
         spares = flagged_sorted[: min_main - len(main_pool)]
+    if len(main_pool) + len(spares) < min_main:
+        # Still short: top up with Tsukuba relays (marked spares), best Score first.
+        relay_sorted = sorted(pub, key=lambda x: -x[0])
+        spares += relay_sorted[: min_main - len(main_pool) - len(spares)]
     rows = main_pool + spares
     spare_ips = {r["IP"] for (_, _, _, r) in spares}
 
