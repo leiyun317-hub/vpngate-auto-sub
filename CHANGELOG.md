@@ -3,6 +3,29 @@
 每条写清：改了什么、修的是哪个 bug、怎么验的。新的在上。
 版本规则（2026-12-11 定）：按天归组——2026-12-09 首发 v0.1、12-10 一批 v0.2、12-11 一批 v0.3；以后大改动进一位，小修记日志不跳号。日志中旧「v2 / v2.1 / v3」是内部迭代名，对应关系：v2、v2.1 属 v0.1，v3 重构属 v0.2。
 
+## v0.6.0 · 2026-12-15 · 网页控制台工作台
+
+- **改什么**：将 `scripts/console.py` 页面升级为中文工作台，加入节点状态汇总、四档纯净度、表格筛选/排序、当前节点标记、延迟列、最多 4 并发的可见节点测速、复制与订阅操作；API 增加 `summary` 和每节点 `purity`，`/api/nodes` 也提供 purity。刷新保留筛选控件与延迟结果，出口 IP 仍按需探测，订阅仍按原始字节下载。保留 token、CSP/no-store/nosniff、textContent、Clash secret 隔离、拒绝携凭据重定向、回环默认绑定及只读降级。
+- **为什么**：把原有查看和单项操作页扩展成可管理节点池的本地工作台，同时维持单文件标准库与既有安全边界。
+- **怎么验**：`python3 -B -m unittest discover -s tests` 实跑 **85 例全绿**；`python3 -m py_compile scripts/console.py` 通过。新增测试覆盖统计计数/纯净度分布/均值、四档 purity、工作台控件及页面无 `innerHTML`。未验真实 Mihomo、浏览器交互与剪贴板、真实出口 IP 探测。
+
+## v0.5.2 · 2026-12-15 · 审查修复（重定向凭据 / 慢连接 / 上游上限）
+
+- **改什么**：①`scripts/deploy_worker.py` 的 Cloudflare API 调用禁用重定向跟随——urllib 默认跟随 30x 并把 `Authorization: Bearer <CF token>` 转发到重定向目标主机，现与 console.py 一致走 `_NoRedirect` opener，30x 按 HTTPError 返回 `success=False`（既有两例 mock 由 urlopen 改 build_opener）；②`scripts/console.py` Handler 连接设 10 秒 socket 超时，未认证慢连接（只发半截请求行）不再无限期占线程，测速等服务端内部长等待不受影响；③`_fetch_json` 上游响应上限 8 MiB，超限抛「上游响应过大」，不再一次性吃内存。`/api/egress` 上游失败返回 200 `{"ip": null}` 是既定降级口径（既有三例锁定），不改。
+- **怎么验**：`python3 -B -m unittest discover -s tests` 83 用例全绿（新增 3 例：deploy 重定向不跟随且 opener 带 _NoRedirect、上游超 8 MiB 拒绝、Handler 超时 10 秒）；未联网实测 Cloudflare API 重定向与真实 Mihomo/egress 上游，均为本地 mock/回环验证。三语 README 版本更新为 v0.5.2。
+
+## v0.5.1 · 2026-12-14 · 网页控制台小样（可选组件）
+
+- **改什么**：新增纯 Python 标准库单文件 `scripts/console.py`，内嵌中文页面；读取报告与订阅，按名称合并节点字段、保留原始 YAML 配置片段，提供信誉展示、按需出口 IP 探测和订阅导出。显式配置 Clash/Mihomo 本地 API 后探活，成功才显示代理组切换与每节点延迟测速，失败自动降级只读；每行可复制片段与带 token 的订阅链接。默认仅绑定 `127.0.0.1`，随机 token 保护所有页面和 API，非回环绑定警告；添加 CSP/no-store/nosniff，动态文本用 textContent 防 XSS，Clash secret 仅通过 Bearer 头发送并阻止上游重定向携带凭据。中文 README 补启动、三层机制与安全说明，三语 README 第 3 行版本更新为 v0.5.1；原有三个脚本不变。
+- **为什么**：给本地节点池提供可选的查看和操作入口；没有控制 API 或客户端暂不可达时仍能查看节点、导出订阅并复制配置，不影响现有命令行路径。
+- **怎么验**：`python3 -B -m unittest discover -s tests` 共 80 用例全绿（旧 52＋新增 `tests/test_console.py` 28 例），覆盖 token/安全响应头、报告合并与损坏回退、YAML 引号和分组隔离、订阅下载、只读降级、本地假 Clash 的探活/切换/延迟/Bearer 转发、上游错误与重定向拒绝、按需出口探测与失败回退、默认绑址和非回环警告；`python3 -m py_compile scripts/console.py` 通过。测试只连接 127.0.0.1 本地服务，临时文件限制在仓库内；未验真实 Mihomo、浏览器交互与剪贴板、真实公网出口 IP 探测。
+
+## v0.5 · 2026-12-14 · 第三轮审查修复（小修，不跳号）
+
+- **改什么**：①临时文件符号链接劫持——harvest 密码/状态/配置拷贝与 build_clash 输出/缓存的原子写全部改 `tempfile.mkstemp` 随机同目录临时文件（O_EXCL、0600、fsync 后 replace），不再用可预测的 `tmp.<pid>`；②CLI 数值范围校验——harvest `--top-n>=1`、`--concurrency 1..64`、`--test-timeout 1..600`，build_clash `--top-n>=1`、`--min-main>=0`，非法值启动前参数错误退出；③deploy_worker `--name`/`--domain` 校验——名称只许 ASCII 字母数字下划线连字符，域名按 DNS 标签规则校验，防 API 路径与打印 YAML 注入；④信誉 IP 与内嵌 remote 一致性——remote 为 IP 字面量且与 CSV IP 不一致的节点默认排除（信誉判定针对的地址必须就是实际连接地址），域名 remote 记未核实（报告 `remote_ip_match: null`）不误杀；不一致占比异常高（可核对数>=4 且占比>50%）时判断数据源本身对不齐，降级为只标记不排除，占比与动作写 stderr 日志、节点报告与 summary `remote_check`。
+- **为什么**：第三轮审查 7 条——root 运行时可预测临时名可被预置符号链接覆写任意文件；信誉检查查 CSV IP、实际连 remote，两边不对账等于检查可被绕过。
+- **怎么验**：`python3 -B -m unittest discover -s tests` 52 用例全绿（新增 `tests/test_round4_residual.py` 9 例：预置符号链接哨兵不被写、CLI 非法值退出码、部署注入拒绝、不一致排除与高占比降级标记）；未验真机 Mihomo/systemd 与真实清单不一致占比（首跑看 `remote-check` 日志行）。
+
 ## v0.5 · 2026-12-14 · 第二轮审查残留修复（小修，不跳号）
 
 - **改什么**：①节点清单完整性校验——表头必需字段、`*vpn_servers` 开头必须有结尾 `*`、每行字段齐全、Content-Length 对账，截断/残缺响应整份拒绝、不再当小池激活；②ip-api 部分失败不再清零已得判定（按批隔离失败），未知判定存活节点降级进优选池（排已知干净之后、永不钉死），日志与统计明示；③激活事务——客户端文件与显式密码只在新配置真正激活后发布，激活失败恢复旧 pin 状态、首装失败不留未验证的活动配置，回滚/备份原子替换且 0600，mihomo 二进制缺失不再崩；④`--tcp-only` 严格化——协议解析不出（无 proto 行）不再默认当 TCP，未知协议/越界端口节点整条跳过；⑤含凭据文件权限——订阅 YAML、网关配置及 `.bak`、客户端 YAML 一律原子写 0600；⑥ip-api 可选 HTTPS——设 `VPNGATE_IP_API_KEY` 走付费 HTTPS 端点（免费档仍明文，文档已明示判定影响钉死准入、不再声称只影响排位）。

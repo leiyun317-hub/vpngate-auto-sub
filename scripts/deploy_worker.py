@@ -18,12 +18,20 @@
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.request
 import uuid as uuidlib
 
 API = "https://api.cloudflare.com/client/v4"
 PLACEHOLDER = "REPLACE-WITH-YOUR-OWN-UUID"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """禁止跟随重定向：urllib 默认会把 Authorization 头转发到重定向目标。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def call(token, method, path, body=None, ctype="application/json"):
@@ -34,7 +42,8 @@ def call(token, method, path, body=None, ctype="application/json"):
         headers["Content-Type"] = ctype
     req = urllib.request.Request(API + path, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        opener = urllib.request.build_opener(_NoRedirect())
+        with opener.open(req, timeout=60) as resp:
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as e:
         raw = e.read().decode(errors="replace")
@@ -100,6 +109,18 @@ def bind_domain(token, account, name, domain):
     return "" if r.get("success") else "绑定失败：" + str(r.get("errors"))
 
 
+def valid_worker_name(name):
+    return bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name or ""))
+
+
+def valid_domain(domain):
+    if not domain or len(domain) > 253:
+        return False
+    return all(label and len(label) <= 63 and re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
+        for label in domain.split("."))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", default="vpngate-front")
@@ -108,6 +129,13 @@ def main():
     ap.add_argument("--code", default="", help="worker 代码路径，默认 templates/worker-front.js")
     args = ap.parse_args()
     args.domain = args.domain.rstrip(".").lower()
+    if not valid_worker_name(args.name):
+        print("--name 只能包含 ASCII 字母、数字、下划线和连字符（1-64）",
+              file=sys.stderr)
+        return 1
+    if args.domain and not valid_domain(args.domain):
+        print("--domain 不是合法的 DNS 主机名", file=sys.stderr)
+        return 1
 
     token = os.environ.get("CF_API_TOKEN", "")
     account = os.environ.get("CF_ACCOUNT_ID", "")
