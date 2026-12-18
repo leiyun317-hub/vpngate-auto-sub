@@ -1,8 +1,8 @@
 proxies:
-- name: JP-01-vpn744032933-94ba
+- name: JP-01-vpn219429935-aba9
   type: openvpn
-  server: 90.149.85.59
-  port: 1360
+  server: 180.198.201.15
+  port: 1640
   proto: tcp
   udp: false
   username: vpn
@@ -167,10 +167,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: JP-02-vpn104717671-d227
+- name: JP-02-vpn708137912-bbde
   type: openvpn
-  server: 36.13.6.150
-  port: 1419
+  server: 157.65.98.172
+  port: 1753
   proto: tcp
   udp: false
   username: vpn
@@ -335,10 +335,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: JP-03-vpn254588575-d6ee
+- name: JP-03-vpn707710689-7d18
   type: openvpn
-  server: 159.28.242.14
-  port: 1856
+  server: 121.107.80.58
+  port: 1536
   proto: tcp
   udp: false
   username: vpn
@@ -503,10 +503,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: JP-04-vpn615046637-e762
+- name: JP-04-vpn282454831-2a65
   type: openvpn
-  server: 133.203.27.90
-  port: 1341
+  server: 58.188.253.212
+  port: 1868
   proto: tcp
   udp: false
   username: vpn
@@ -671,10 +671,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: JP-05-kanratown-47e5
+- name: JP-05-vpn344602886-64f9
   type: openvpn
-  server: 59.133.158.94
-  port: 992
+  server: 113.153.88.108
+  port: 1566
   proto: tcp
   udp: false
   username: vpn
@@ -839,10 +839,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: JP-06-vpn473388778-bf26
+- name: JP-06-vpn564292167-2b24
   type: openvpn
-  server: 60.96.219.14
-  port: 1889
+  server: 111.106.171.215
+  port: 1941
   proto: tcp
   udp: false
   username: vpn
@@ -1007,10 +1007,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: JP-07-vpn475501975-4959
+- name: JP-07-vpn831105538-2e40
   type: openvpn
-  server: 219.28.138.78
-  port: 1462
+  server: 118.240.70.11
+  port: 1329
   proto: tcp
   udp: false
   username: vpn
@@ -1175,10 +1175,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: JP-08-vpn221983504-443a
+- name: JP-08-vpn981697033-b07b
   type: openvpn
-  server: 125.29.103.65
-  port: 1299
+  server: 113.145.230.120
+  port: 1254
   proto: tcp
   udp: false
   username: vpn
@@ -1343,9 +1343,9 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: KR-01-vpn231490477-4479
+- name: KR-01-vpn507758088-4513
   type: openvpn
-  server: 119.202.83.192
+  server: 112.72.189.203
   port: 995
   proto: tcp
   udp: false
@@ -1511,10 +1511,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: KR-02-vpn315315201-3428
+- name: KR-02-vpn742486003-9e77
   type: openvpn
-  server: 14.47.68.46
-  port: 1215
+  server: 121.178.46.161
+  port: 1427
   proto: tcp
   udp: false
   username: vpn
@@ -1679,9 +1679,9 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: KR-03-vpn312291996-9881
+- name: KR-03-vpn264553414-95c3
   type: openvpn
-  server: 220.92.176.236
+  server: 211.33.204.9
   port: 995
   proto: tcp
   udp: false
@@ -1847,10 +1847,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: KR-04-vpn603192043-592d
+- name: KR-04-vpn655984565-6a8d
   type: openvpn
-  server: 49.166.176.121
-  port: 1410
+  server: 211.104.174.160
+  port: 995
   proto: tcp
   udp: false
   username: vpn
@@ -2015,10 +2015,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: KR-05-vpn283923070-d2a4
+- name: KR-05-vpn825829141-2be1
   type: openvpn
-  server: 220.122.181.19
-  port: 1978
+  server: 112.165.183.127
+  port: 1952
   proto: tcp
   udp: false
   username: vpn
@@ -2183,10 +2183,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: KR-06-vpn694084481-ce85
+- name: KR-06-vpn526356001-fa09
   type: openvpn
-  server: 183.107.0.122
-  port: 1680
+  server: 121.167.47.64
+  port: 995
   proto: tcp
   udp: false
   username: vpn
@@ -2351,10 +2351,10 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: KR-07-vpn933832808-c6d9
+- name: KR-07-vpn670149054-a78b
   type: openvpn
-  server: 121.136.82.81
-  port: 1915
+  server: 121.174.104.156
+  port: 995
   proto: tcp
   udp: false
   username: vpn
@@ -2519,9 +2519,9 @@ proxies:
 
     '
   dialer-proxy: ✈️ 前置机场
-- name: KR-08-vpn763494850-5524
+- name: KR-08-vpn179026900-f9f4
   type: openvpn
-  server: 114.200.185.104
+  server: 222.101.241.48
   port: 995
   proto: tcp
   udp: false
