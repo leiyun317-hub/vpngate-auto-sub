@@ -10,6 +10,11 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: update-jpkr
+  cancel-in-progress: false
+
+
 jobs:
   update:
     runs-on: ubuntu-latest
