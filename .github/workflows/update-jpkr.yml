@@ -27,7 +27,7 @@ jobs:
 
       - name: Build JP+KR Pool & Inject Dialer Proxy
         run: |
-          python3 scripts/build_clash.py --country JP,KR --tcp-only --out vpngate-jpkr.yaml
+          python3 scripts/build_clash.py --country JP,KR --tcp-only --top-n 8 --out vpngate-jpkr.yaml
           python3 - <<'EOF'
           import yaml
           from pathlib import Path
